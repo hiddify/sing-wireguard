@@ -43,6 +43,9 @@ type Socket struct {
 	start   func(*Socket)
 	stop    func()
 	closed  atomic.Bool
+
+	ephemeral bool        //H: no port was asked for, see h_ports.go
+	pace      receivePace //H: see h_receive_pace.go
 }
 
 func newConnectedSocket(conn net.Conn, destination M.Socksaddr, options N.ReadWaitOptions) *Socket {
@@ -102,8 +105,10 @@ func (s *Socket) readPackets() ([]*buf.Buffer, []M.Socksaddr, []packetInfo, erro
 	if s.native != nil {
 		return s.native.readPackets()
 	}
+	s.beforeRead() //H
 	if s.reader != nil {
 		packets, sources, err := s.reader.WaitReadPackets()
+		s.afterRead(len(packets)) //H
 		return packets, sources, nil, err
 	}
 	if s.connectedReader != nil {
@@ -111,6 +116,7 @@ func (s *Socket) readPackets() ([]*buf.Buffer, []M.Socksaddr, []packetInfo, erro
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		s.afterRead(len(packets)) //H
 		s.sources = slices.Grow(s.sources[:0], len(packets))[:len(packets)]
 		for i := range s.sources {
 			s.sources[i] = source
@@ -171,6 +177,7 @@ func (b *packetBatch) write(s *Socket, packets []*buf.Buffer, destination M.Sock
 	if s.native != nil {
 		return s.native.writePackets(packets, destination, local)
 	}
+	s.pace.sent.Add(int64(len(packets))) //H
 	if s.connectedWriter != nil {
 		return s.connectedWriter.WriteConnectedPacketBatch(packets)
 	}

@@ -44,6 +44,7 @@ func (d *Device[T]) Receive(packets []Datagram) {
 			default:
 			}
 		}
+		d.receiveRefusal(packet) //H
 		packet.Buffer.Release()
 	}
 }
@@ -152,6 +153,7 @@ func (p *Peer[T]) accept(batch *inboundBatch, inbound *inboundPackets) func([]*b
 			continue
 		}
 		source = datagram.Source
+		p.status.received.Add(uint64(packet.Len() + chacha20poly1305.Overhead)) //H
 		packet.Advance(HeaderSize)
 		address, size := sourceIP(packet.Bytes())
 		if size == 0 {
@@ -172,6 +174,7 @@ func (p *Peer[T]) accept(batch *inboundBatch, inbound *inboundPackets) func([]*b
 	}
 
 	now := time.Now()
+	p.source = source //H
 	p.options.Endpoint.Authenticated(source)
 	established := session == p.next
 	if established {

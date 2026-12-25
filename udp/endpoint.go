@@ -118,6 +118,12 @@ func (e *endpoint) send(packets []*buf.Buffer, initiation bool) error {
 		}
 	}
 	if !destination.IsDomain() {
+		if initiation { //H
+			if err := e.sendNoise(b, []M.Socksaddr{destination}, local); err != nil { //H
+				buf.ReleaseMulti(packets) //H
+				return err                //H
+			} //H
+		} //H
 		return b.send(&e.batch, packets, destination, local)
 	}
 	addresses, err := lookup()
@@ -132,6 +138,14 @@ func (e *endpoint) send(packets []*buf.Buffer, initiation bool) error {
 	if !initiation {
 		return b.send(&e.batch, packets, M.SocksaddrFrom(addresses[0].Unmap(), destination.Port), packetInfo{})
 	}
+	noiseTo := make([]M.Socksaddr, 0, len(addresses)) //H
+	for _, address := range addresses {               //H
+		noiseTo = append(noiseTo, M.SocksaddrFrom(address.Unmap(), destination.Port)) //H
+	} //H
+	if err = e.sendNoise(b, noiseTo, packetInfo{}); err != nil { //H
+		buf.ReleaseMulti(packets) //H
+		return err                //H
+	} //H
 	var sent bool
 	for _, address := range addresses[:len(addresses)-1] {
 		err = b.send(&e.batch, []*buf.Buffer{packets[0].ToOwned()}, M.SocksaddrFrom(address.Unmap(), destination.Port), packetInfo{})

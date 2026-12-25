@@ -23,6 +23,10 @@ type Listener interface {
 }
 
 func ListenPair(ctx context.Context, listener Listener, logger logger.Logger, port uint16, options N.ReadWaitOptions, allowPartial bool) ([2]*Socket, error) {
+	return listenPair(ctx, listener, logger, port, options, allowPartial, true) //H
+}
+
+func listenPair(ctx context.Context, listener Listener, logger logger.Logger, port uint16, options N.ReadWaitOptions, allowPartial bool, sharePort bool) ([2]*Socket, error) { //H: sharePort, see h_ports.go
 	var pair [2]*Socket
 	var listenerControl control.Func
 	if listener != nil {
@@ -32,7 +36,7 @@ func ListenPair(ctx context.Context, listener Listener, logger logger.Logger, po
 		sharedPort := port
 		socket4, err4 := listenSocket(ctx, "udp4", netip.AddrPortFrom(netip.IPv4Unspecified(), port), listenerControl, options)
 		if err4 == nil {
-			sharedPort = socket4.LocalPort()
+			sharedPort = secondPort(port, socket4.LocalPort(), sharePort) //H
 		} else if !allowPartial && !E.IsMulti(err4, syscall.EAFNOSUPPORT) {
 			return pair, E.Cause(err4, "listen UDP4")
 		}
@@ -51,6 +55,11 @@ func ListenPair(ctx context.Context, listener Listener, logger logger.Logger, po
 			}
 		}
 		pair = [2]*Socket{socket4, socket6}
+		for _, socket := range pair { //H
+			if socket != nil { //H
+				socket.ephemeral = port == 0 && !sharePort //H
+			} //H
+		} //H
 		if listener != nil {
 			if socket4 != nil {
 				socket4.watchEgress(ctx, listener, logger, "udp4", options)
@@ -83,7 +92,7 @@ func dialStdSocket(ctx context.Context, destination M.Socksaddr, listenerControl
 
 func (s *Socket) watchEgress(ctx context.Context, listener Listener, logger logger.Logger, network string, options N.ReadWaitOptions) {
 	s.stop = listener.WatchUDPEgress(network, logger, func(prefix netip.Prefix, memberControl control.Func) (remove func(), err error) {
-		member, err := listenSocket(ctx, network, netip.AddrPortFrom(prefix.Addr(), s.localPort), memberControl, options)
+		member, err := listenSocket(ctx, network, netip.AddrPortFrom(prefix.Addr(), s.memberPort()), memberControl, options)
 		if err != nil {
 			return nil, err
 		}

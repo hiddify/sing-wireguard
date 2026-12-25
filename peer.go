@@ -42,6 +42,11 @@ type Peer[T any] struct {
 	receiveAccess sync.Mutex
 	inbound       chan *inboundBatch
 	writers       sync.WaitGroup
+
+	status   status //H: see h_status.go
+	moving   bool   //H: see h_move.go
+	attempts int    //H: initiations of this handshake, see h_handshake_rebind.go
+	source   Source //H: whom the peer was last heard from, see h_warp_refusal.go
 }
 
 type initiation struct {
@@ -208,6 +213,7 @@ func (p *Peer[T]) promote(pair *keypair) {
 	} else {
 		p.device.options.Logger.Debug(p, ": handshake complete")
 	}
+	p.status.handshake.Store(time.Now().UnixNano()) //H
 	p.discard(p.previous)
 	if p.next != nil && p.next != pair {
 		p.discard(p.current)

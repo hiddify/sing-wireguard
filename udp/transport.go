@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/sagernet/sing-wireguard"
+	"github.com/sagernet/sing-wireguard/hiddify" //H
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
 	"github.com/sagernet/sing/common/control"
@@ -33,6 +34,7 @@ type Options struct {
 	OnListenerError func(context.Context, error)
 	Lookup          func(context.Context, string) ([]netip.Addr, error)
 	OnActivity      func(inbound bool, firstSize int, total int64)
+	Noise           hiddify.FakePacketOptions //H: sent before each handshake initiation, see h_noise.go
 }
 
 type socketMode uint8
@@ -119,7 +121,7 @@ func (t *Transport) Bind(ctx context.Context, port uint16) (uint16, error) {
 		}
 		return 0, nil
 	}
-	sockets, err := ListenPair(ctx, t.options.Listener, t.options.Logger, port, t.readOptions, false)
+	sockets, err := listenPair(ctx, t.options.Listener, t.options.Logger, port, t.readOptions, true, false) //H: IPv4 alone will do, and ports are not shared
 	if err != nil {
 		cancel()
 		return 0, err

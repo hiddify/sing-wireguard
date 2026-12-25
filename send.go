@@ -201,7 +201,11 @@ func (p *Peer[T]) send(queue <-chan *outboundBatch) {
 		p.access.Unlock()
 
 		if valid {
+			size := uint64(buf.LenMulti(batch.packets)) //H
 			err := target.Send(batch.packets)
+			if err == nil { //H
+				p.status.sent.Add(size) //H
+			} //H
 			if err != nil || failures != 0 {
 				failures = p.logPacketResult("data transmission", err, failures)
 			}

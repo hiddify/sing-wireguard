@@ -33,6 +33,8 @@ type Device[T any] struct {
 	indexAccess sync.RWMutex
 	indices     map[uint32]*Peer[T]
 	staged      atomic.Int32
+
+	rebind atomic.Pointer[func(peer *Peer[T], early bool) bool] //H: see h_handshake_rebind.go
 }
 
 type network[T any] struct {

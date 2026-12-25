@@ -43,6 +43,9 @@ type udpBatchConn struct {
 	remote  M.Socksaddr
 	options N.ReadWaitOptions
 
+	pace      receivePace //H: see h_receive_pace.go
+	delivered int         //H: datagrams given since the last read
+
 	readFunc   func(fd uintptr) bool
 	readN      int
 	readIndex  int
@@ -178,6 +181,9 @@ func (c *udpBatchConn) read(fd uintptr) bool {
 }
 
 func (c *udpBatchConn) receive() error {
+	c.pace.afterRead(c.delivered, c.readN < len(c.messages)) //H: the datagrams, the coalesced ones split
+	c.delivered = 0                                          //H
+	c.pace.before()                                          //H: a busy tunnel's datagrams are taken many at a call
 	c.readIndex = 0
 	for {
 		err := c.rawConn.Read(c.readFunc)
@@ -257,6 +263,7 @@ func (c *udpBatchConn) readPackets() ([]*buf.Buffer, []M.Socksaddr, []packetInfo
 			}
 		}
 	}
+	c.delivered += count //H
 	locals := c.locals
 	if locals != nil {
 		locals = locals[:count]
@@ -293,6 +300,7 @@ func (c *udpBatchConn) writePackets(packets []*buf.Buffer, destination M.Socksad
 		c.nameLen = M.AddrPortToRawSockaddrAny(&c.name, destination.AddrPort(), destination.IsIPv6())
 	}
 	c.local = local
+	c.pace.sent.Add(int64(len(packets))) //H
 	c.pending = packets
 	c.prepare(0, !c.segmentOff)
 	c.writeErr, c.messageTooLong = 0, false

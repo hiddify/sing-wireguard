@@ -49,9 +49,10 @@ func (p *Peer[T]) schedule() {
 
 func (p *Peer[T]) requestHandshake(now time.Time) {
 	t := &p.timers
-	if !t.retry.IsZero() {
+	if !t.retry.IsZero() || p.moving { //H
 		return
 	}
+	p.attempts = 0 //H
 	t.retry = now
 	if earliest := p.lastInitiated.Add(rekeyTimeout); earliest.After(now) {
 		t.retry = earliest
@@ -102,11 +103,16 @@ func (p *Peer[T]) tick() {
 			} else {
 				p.device.options.Logger.Debug(p, ": handshake timed out after ", handshakeTimeout)
 			}
+			if !p.active(now) { //H
+				p.rebindAfterFailure(false) //H
+			} //H
 			p.forgetInitiation()
 			buf.ReleaseMulti(p.takeStaged())
 			if t.persistent.IsZero() {
 				p.authenticated(now)
 			}
+		} else if p.rebindEarly(now) { //H: RetryHandshake sends it
+			t.retry = now.Add(rekeyTimeout) //H
 		} else {
 			retry = p.initiation != nil
 			packet = p.initiate(now)
@@ -119,7 +125,11 @@ func (p *Peer[T]) tick() {
 		p.writers.Add(1)
 		p.access.Unlock()
 		defer p.writers.Done()
-		if err := destination.SendInitiation(p.device.handshakeBuffer(packet)); err != nil && !E.IsMulti(err, net.ErrClosed, context.Canceled) {
+		err := destination.SendInitiation(p.device.handshakeBuffer(packet)) //H
+		if err == nil {                                                     //H
+			p.status.sent.Add(uint64(len(packet))) //H
+		} //H
+		if err != nil && !E.IsMulti(err, net.ErrClosed, context.Canceled) {
 			if retry {
 				p.device.options.Logger.Debug(E.Cause(err, p, ": send handshake initiation"))
 			} else {

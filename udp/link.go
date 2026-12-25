@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"sync"
+	"sync/atomic" //H
 
 	"github.com/sagernet/sing-wireguard"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -21,6 +22,9 @@ type Link[T any] struct {
 	access    sync.Mutex
 	running   bool
 	closed    bool
+
+	lastHandshakeRebind atomic.Int64 //H: unix nanoseconds, see h_handshake_rebind.go
+	lastListenerError   atomic.Int64 //H: the same
 }
 
 func NewLink[T any](ctx context.Context, device *wireguard.Device[T], options Options, port uint16) *Link[T] {
@@ -33,6 +37,7 @@ func NewLink[T any](ctx context.Context, device *wireguard.Device[T], options Op
 	options.Device = device
 	options.OnListenerError = link.listenerError
 	link.transport = NewTransport(options)
+	device.OnHandshakeFailure(link.handshakeFailed) //H
 	return link
 }
 
@@ -44,6 +49,7 @@ func NewDetourLink[T any](ctx context.Context, device *wireguard.Device[T], opti
 	}
 	options.Device = device
 	link.transport = NewDetourTransport(options, dialer)
+	device.OnHandshakeFailure(link.handshakeFailed) //H
 	return link
 }
 
@@ -76,6 +82,7 @@ func (l *Link[T]) Suspend() {
 		return
 	}
 	l.running = false
+	l.transport.interrupt() //H
 	l.device.Suspend()
 	l.transport.Unbind()
 }
@@ -101,6 +108,7 @@ func (l *Link[T]) rebindLocked() error {
 func (l *Link[T]) listenerError(ctx context.Context, err error) {
 	l.logger.Error(E.Cause(err, "receive WireGuard packets"))
 	go func() {
+		l.waitListenerRetry(ctx) //H
 		l.access.Lock()
 		defer l.access.Unlock()
 		if !l.running || ctx.Err() != nil {
