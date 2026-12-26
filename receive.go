@@ -182,6 +182,7 @@ func (p *Peer[T]) accept(batch *inboundBatch, inbound *inboundPackets) func([]*b
 		p.promote(session)
 	}
 	p.timers.unanswered = time.Time{}
+	p.silent = false //H
 	if (len(inbound.matched) > 0 || len(inbound.unmatched) > 0) && p.timers.keepalive.IsZero() {
 		p.timers.keepalive = now.Add(keepaliveTimeout)
 	}

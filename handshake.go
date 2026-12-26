@@ -138,6 +138,7 @@ func (p *Peer[T]) respond(source Source, request *noise.Request, retry bool) {
 	p.timers.erase = now.Add(3 * rejectAfterTime)
 	p.timers.keepalive = time.Time{}
 	p.timers.unanswered = time.Time{}
+	p.silent = false //H
 	if request.Hybrid && retry {
 		binary.LittleEndian.PutUint32(packet, noise.TypeResponse|noise.RetryMask)
 	}

@@ -46,6 +46,7 @@ type Peer[T any] struct {
 	status   status //H: see h_status.go
 	moving   bool   //H: see h_move.go
 	attempts int    //H: initiations of this handshake, see h_handshake_rebind.go
+	silent   bool   //H: nothing answered what was sent, and nothing came since, see h_handshake_rebind.go
 	source   Source //H: whom the peer was last heard from, see h_warp_refusal.go
 }
 

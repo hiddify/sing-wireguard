@@ -220,6 +220,15 @@ func TestH_FailedHandshakeRebinds(t *testing.T) {
 	if early.Load() != 0 {
 		t.Fatal("a live session was rebound")
 	}
+	// a young session that answers nothing is not live
+	peer.access.Lock()
+	peer.silent = true
+	peer.access.Unlock()
+	retryNow(peer, silentRebindAttempts)
+	sent.wait(t, 5)
+	if early.Load() == 0 {
+		t.Fatal("a session that answers nothing kept its socket")
+	}
 	peer.access.Lock()
 	peer.current = nil
 	peer.timers.giveUp = time.Now()

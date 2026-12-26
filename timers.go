@@ -86,6 +86,7 @@ func (p *Peer[T]) tick() {
 	}
 	if due(t.unanswered, now) {
 		t.unanswered = time.Time{}
+		p.silent = true //H
 		p.device.options.Logger.Debug(p, ": no response for ", keepaliveTimeout+rekeyTimeout)
 		p.requestHandshake(now)
 	}
@@ -103,7 +104,7 @@ func (p *Peer[T]) tick() {
 			} else {
 				p.device.options.Logger.Debug(p, ": handshake timed out after ", handshakeTimeout)
 			}
-			if !p.active(now) { //H
+			if !p.active(now) || p.silent { //H
 				p.rebindAfterFailure(false) //H
 			} //H
 			p.forgetInitiation()
