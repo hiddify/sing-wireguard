@@ -34,13 +34,13 @@ func listenPair(ctx context.Context, listener Listener, logger logger.Logger, po
 	}
 	for attempt := 0; ; attempt++ {
 		sharedPort := port
-		socket4, err4 := listenSocket(ctx, "udp4", netip.AddrPortFrom(netip.IPv4Unspecified(), port), listenerControl, options)
+		socket4, err4 := listenFor(listener, ctx, "udp4", netip.AddrPortFrom(netip.IPv4Unspecified(), port), listenerControl, options) //H
 		if err4 == nil {
 			sharedPort = secondPort(port, socket4.LocalPort(), sharePort) //H
 		} else if !allowPartial && !E.IsMulti(err4, syscall.EAFNOSUPPORT) {
 			return pair, E.Cause(err4, "listen UDP4")
 		}
-		socket6, err6 := listenSocket(ctx, "udp6", netip.AddrPortFrom(netip.IPv6Unspecified(), sharedPort), listenerControl, options)
+		socket6, err6 := listenFor(listener, ctx, "udp6", netip.AddrPortFrom(netip.IPv6Unspecified(), sharedPort), listenerControl, options) //H
 		if err6 != nil {
 			if err4 != nil {
 				return pair, E.Errors(E.Cause(err4, "listen UDP4"), E.Cause(err6, "listen UDP6"))
@@ -92,7 +92,7 @@ func dialStdSocket(ctx context.Context, destination M.Socksaddr, listenerControl
 
 func (s *Socket) watchEgress(ctx context.Context, listener Listener, logger logger.Logger, network string, options N.ReadWaitOptions) {
 	s.stop = listener.WatchUDPEgress(network, logger, func(prefix netip.Prefix, memberControl control.Func) (remove func(), err error) {
-		member, err := listenSocket(ctx, network, netip.AddrPortFrom(prefix.Addr(), s.memberPort()), memberControl, options)
+		member, err := listenFor(listener, ctx, network, netip.AddrPortFrom(prefix.Addr(), s.memberPort()), memberControl, options) //H
 		if err != nil {
 			return nil, err
 		}
