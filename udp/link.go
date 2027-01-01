@@ -10,7 +10,15 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
-	N "github.com/sagernet/sing/common/network"
+)
+
+type linkState uint8
+
+const (
+	linkStopped linkState = iota
+	linkPending
+	linkRunning
+	linkClosed
 )
 
 type Link[T any] struct {
@@ -20,11 +28,11 @@ type Link[T any] struct {
 	logger    logger.Logger
 	port      uint16
 	access    sync.Mutex
-	running   bool
-	closed    bool
+	state     linkState
 
 	lastHandshakeRebind atomic.Int64 //H: unix nanoseconds, see h_handshake_rebind.go
 	lastListenerError   atomic.Int64 //H: the same
+	bindFailedAt        atomic.Int64 //H: the same, 0 after one that worked, see BindFailedAt
 }
 
 func NewLink[T any](ctx context.Context, device *wireguard.Device[T], options Options, port uint16) *Link[T] {
@@ -36,19 +44,8 @@ func NewLink[T any](ctx context.Context, device *wireguard.Device[T], options Op
 	}
 	options.Device = device
 	options.OnListenerError = link.listenerError
+	options.OnSelectionChange = link.rebind
 	link.transport = NewTransport(options)
-	device.OnHandshakeFailure(link.handshakeFailed) //H
-	return link
-}
-
-func NewDetourLink[T any](ctx context.Context, device *wireguard.Device[T], options Options, dialer N.Dialer) *Link[T] {
-	link := &Link[T]{
-		ctx:    ctx,
-		device: device,
-		logger: options.Logger,
-	}
-	options.Device = device
-	link.transport = NewDetourTransport(options, dialer)
 	device.OnHandshakeFailure(link.handshakeFailed) //H
 	return link
 }
@@ -60,71 +57,80 @@ func (l *Link[T]) Endpoint(address M.Socksaddr, reserved [3]byte) wireguard.Endp
 func (l *Link[T]) Start() error {
 	l.access.Lock()
 	defer l.access.Unlock()
-	if l.closed {
+	switch l.state {
+	case linkClosed:
 		return net.ErrClosed
-	}
-	if l.running {
+	case linkRunning:
 		return nil
 	}
-	_, err := l.transport.Bind(l.ctx, l.port)
-	if err != nil {
-		return err
-	}
-	l.device.Start()
-	l.running = true
-	return nil
+	l.state = linkPending
+	return l.bindLocked()
 }
 
 func (l *Link[T]) Suspend() {
 	l.access.Lock()
 	defer l.access.Unlock()
-	if !l.running {
-		return
+	if l.state == linkRunning {
+		l.transport.Unbind()
+		l.device.Suspend()
 	}
-	l.running = false
-	l.transport.interrupt() //H
-	l.device.Suspend()
-	l.transport.Unbind()
+	if l.state != linkClosed {
+		l.bindFailedAt.Store(0) //H: it is not to run
+		l.state = linkStopped
+	}
 }
 
 func (l *Link[T]) Rebind() error {
 	l.access.Lock()
 	defer l.access.Unlock()
-	if !l.running {
+	if l.state == linkStopped || l.state == linkClosed {
 		return nil
 	}
-	return l.rebindLocked()
+	return l.bindLocked()
 }
 
-func (l *Link[T]) rebindLocked() error {
+func (l *Link[T]) bindLocked() error {
 	_, err := l.transport.Bind(l.ctx, l.port)
+	l.bindResult(err) //H
 	if err != nil {
+		if l.state == linkRunning {
+			l.device.Suspend()
+			l.state = linkPending
+		}
 		return err
 	}
-	l.device.Refresh()
+	if l.state == linkPending {
+		l.device.Start()
+		l.state = linkRunning
+	} else {
+		l.device.Refresh()
+	}
 	return nil
 }
 
 func (l *Link[T]) listenerError(ctx context.Context, err error) {
 	l.logger.Error(E.Cause(err, "receive WireGuard packets"))
-	go func() {
+	go func() { //H
 		l.waitListenerRetry(ctx) //H
-		l.access.Lock()
-		defer l.access.Unlock()
-		if !l.running || ctx.Err() != nil {
-			return
-		}
-		err := l.rebindLocked()
-		if err != nil {
-			l.logger.Error(E.Cause(err, "rebind WireGuard"))
-		}
-	}()
+		l.rebind(ctx)
+	}() //H
+}
+
+func (l *Link[T]) rebind(ctx context.Context) {
+	l.access.Lock()
+	defer l.access.Unlock()
+	if l.state != linkRunning || ctx.Err() != nil {
+		return
+	}
+	err := l.bindLocked()
+	if err != nil {
+		l.logger.Error(E.Cause(err, "rebind WireGuard"))
+	}
 }
 
 func (l *Link[T]) Close() error {
 	l.access.Lock()
 	defer l.access.Unlock()
-	l.closed = true
-	l.running = false
+	l.state = linkClosed
 	return E.Errors(l.transport.Close(), l.device.Close())
 }

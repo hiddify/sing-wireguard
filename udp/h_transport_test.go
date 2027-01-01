@@ -106,7 +106,7 @@ func TestH_NoiseEndsWithTheBinding(t *testing.T) {
 	transport := testTransport(t, hiddify.FakePacketOptions{
 		Enabled: true, Count: hiddify.Range{From: 5, To: 5}, Size: hiddify.Range{From: 10, To: 10}, Delay: hiddify.Range{From: 60000, To: 60000},
 	})
-	time.AfterFunc(50*time.Millisecond, transport.interrupt)
+	time.AfterFunc(50*time.Millisecond, transport.Unbind)
 	started := time.Now()
 	if err := transport.Endpoint(address, [3]byte{}).SendInitiation(buf.As(make([]byte, 148))); err == nil {
 		t.Fatal("the initiation went out")

@@ -20,7 +20,7 @@ func (l *Link[T]) handshakeFailed(peer *wireguard.Peer[T], early bool) bool {
 	}
 	go func() {
 		l.access.Lock()
-		if !l.running {
+		if l.state != linkRunning {
 			l.access.Unlock()
 			return
 		}

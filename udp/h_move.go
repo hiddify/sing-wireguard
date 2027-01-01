@@ -56,11 +56,3 @@ func (l *Link[T]) Address(peer wireguard.Endpoint) M.Socksaddr {
 func (l *Link[T]) Move(peer wireguard.Endpoint, address M.Socksaddr) (reconnects bool) {
 	return l.transport.Move(peer, address)
 }
-
-// interrupt ends the dial and the noise on their way, whose senders the device waits for when it is
-// suspended.
-func (t *Transport) interrupt() {
-	if b := t.current.Load(); b != nil {
-		b.cancel()
-	}
-}

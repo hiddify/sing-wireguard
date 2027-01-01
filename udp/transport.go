@@ -13,7 +13,6 @@ import (
 	"github.com/sagernet/sing-wireguard/hiddify" //H
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
-	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
@@ -26,15 +25,17 @@ type Device interface {
 }
 
 type Options struct {
-	Device          Device
-	Logger          logger.Logger
-	FrontHeadroom   int
-	Listener        Listener
-	Connected       bool
-	OnListenerError func(context.Context, error)
-	Lookup          func(context.Context, string) ([]netip.Addr, error)
-	OnActivity      func(inbound bool, firstSize int, total int64)
-	Noise           hiddify.FakePacketOptions //H: sent before each handshake initiation, see h_noise.go
+	Device            Device
+	Logger            logger.Logger
+	FrontHeadroom     int
+	UDPListener       Listener
+	UDPDetour         N.Dialer
+	Connected         bool
+	OnListenerError   func(context.Context, error)
+	OnSelectionChange func(context.Context)
+	Lookup            func(context.Context, string) ([]netip.Addr, error)
+	OnActivity        func(inbound bool, firstSize int, total int64)
+	Noise             hiddify.FakePacketOptions //H: sent before each handshake initiation, see h_noise.go
 }
 
 type socketMode uint8
@@ -49,7 +50,6 @@ type Transport struct {
 	options     Options
 	readOptions N.ReadWaitOptions
 	mode        socketMode
-	dialer      N.Dialer
 	peers       int
 	hasReserved atomic.Bool
 	current     atomic.Pointer[binding]
@@ -68,19 +68,18 @@ type binding struct {
 }
 
 func NewTransport(options Options) *Transport {
-	return &Transport{
+	t := &Transport{
 		options: options,
 		readOptions: N.ReadWaitOptions{
 			MTU:           max(1500, options.Device.MTU()) + wireguard.HeaderSize + wireguard.Tailroom,
 			FrontHeadroom: max(0, options.FrontHeadroom-wireguard.HeaderSize),
 		},
 	}
-}
-
-func NewDetourTransport(options Options, dialer N.Dialer) *Transport {
-	t := NewTransport(options)
-	t.mode = modeDetour
-	t.dialer = dialer
+	if options.UDPDetour != nil {
+		t.mode = modeDetour
+	} else if options.UDPListener == nil {
+		t.options.UDPListener = systemListener{}
+	}
 	return t
 }
 
@@ -121,7 +120,7 @@ func (t *Transport) Bind(ctx context.Context, port uint16) (uint16, error) {
 		}
 		return 0, nil
 	}
-	sockets, err := listenPair(ctx, t.options.Listener, t.options.Logger, port, t.readOptions, port == 0, false) //H: one family will do without a listen port, and ports are not shared, see h_ports.go
+	sockets, err := t.listen(ctx, port) //H: see h_ports.go
 	if err != nil {
 		cancel()
 		return 0, err
@@ -133,11 +132,7 @@ func (t *Transport) Bind(ctx context.Context, port uint16) (uint16, error) {
 		err = socket.native.enableSticky(index == 1)
 		if err != nil {
 			cancel()
-			for _, socket := range sockets {
-				if socket != nil {
-					socket.Close()
-				}
-			}
+			closePair(sockets)
 			return 0, err
 		}
 	}
@@ -160,11 +155,7 @@ func (t *Transport) Unbind() {
 	}
 	b.cancel()
 	b.dialAccess.Lock()
-	for _, socket := range b.sockets {
-		if socket != nil {
-			socket.Close()
-		}
-	}
+	closePair(b.sockets)
 	b.dialAccess.Unlock()
 }
 
@@ -189,21 +180,17 @@ func (b *binding) dial(index int, destination M.Socksaddr) (*Socket, error) {
 	}
 	var socket *Socket
 	if b.mode == modeConnected {
-		var listenerControl control.Func
-		if b.options.Listener != nil {
-			listenerControl = b.options.Listener.UDPListenerControl()
-		}
 		var err error
-		socket, err = dialSocket(b.ctx, destination, listenerControl, b.readOptions)
+		socket, err = dialSocket(b.ctx, b.options.UDPListener, destination, b.readOptions)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		conn, err := b.dialer.ListenPacket(b.ctx, destination)
+		conn, err := b.options.UDPDetour.ListenPacket(b.ctx, destination)
 		if err != nil {
 			return nil, err
 		}
-		socket = NewDetourSocket(conn, b.readOptions)
+		socket = newDetourSocket(conn, b.readOptions)
 	}
 	b.sockets[index] = socket
 	b.options.Logger.Trace("opened UDP socket for ", destination)
