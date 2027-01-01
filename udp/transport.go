@@ -121,7 +121,7 @@ func (t *Transport) Bind(ctx context.Context, port uint16) (uint16, error) {
 		}
 		return 0, nil
 	}
-	sockets, err := listenPair(ctx, t.options.Listener, t.options.Logger, port, t.readOptions, true, false) //H: IPv4 alone will do, and ports are not shared
+	sockets, err := listenPair(ctx, t.options.Listener, t.options.Logger, port, t.readOptions, port == 0, false) //H: one family will do without a listen port, and ports are not shared, see h_ports.go
 	if err != nil {
 		cancel()
 		return 0, err

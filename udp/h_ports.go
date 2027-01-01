@@ -9,6 +9,9 @@ package udp
 //
 // So a WireGuard transport without a listen port opens each family, and the sockets of each interface, on
 // port 0. A port asked for (a server's) is bound on both families, as upstream does.
+//
+// Without a listen port one family is enough, for a client without IPv6. With one, a family that fails is an
+// error, unless the system does not have it: another program on the port would get the packets of the peers.
 
 // secondPort is the port of the IPv6 socket.
 func secondPort(port uint16, port4 uint16, share bool) uint16 {

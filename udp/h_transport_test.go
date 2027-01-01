@@ -152,3 +152,40 @@ func TestH_Ports(t *testing.T) {
 		}
 	}
 }
+
+// A port asked for is a server's: when another program has it on one family, its peers there would reach
+// that program, so the transport does not start. Without a port either family will do.
+func TestH_PortTaken(t *testing.T) {
+	for _, network := range []string{"udp4", "udp6"} {
+		taken, err := net.ListenUDP(network, nil)
+		if err != nil {
+			t.Skip(network, " is not here: ", err)
+		}
+		port := uint16(taken.LocalAddr().(*net.UDPAddr).Port)
+		transport := NewTransport(Options{Device: nopDevice{}, Logger: logger.NOP(), OnListenerError: func(context.Context, error) {}})
+		if _, err = transport.Bind(t.Context(), port); err == nil {
+			t.Errorf("%s port %d is taken, and nobody was told", network, port)
+		} else if transport.Bound() {
+			t.Error("the transport is bound after an error")
+		}
+		transport.Close()
+		// Nothing of the failed try holds the port.
+		taken.Close()
+		if _, err = transport.Bind(t.Context(), port); err != nil {
+			t.Errorf("%s port %d is free again: %v", network, port, err)
+		}
+		transport.Close()
+	}
+}
+
+// Opening the same port again and again, as after a change of the network, never meets the sockets of
+// before.
+func TestH_SamePortAgain(t *testing.T) {
+	transport := testTransport(t, hiddify.FakePacketOptions{})
+	port := transport.current.Load().sockets[0].LocalPort()
+	for range 200 {
+		if got, err := transport.Bind(t.Context(), port); err != nil || got != port {
+			t.Fatalf("port %d: got %d, %v", port, got, err)
+		}
+	}
+}
